@@ -3254,7 +3254,7 @@ function _pontuacoesPendentes_() {
 function _pontuacoesPendentesFs_() {
   var cargas = _fsColecaoArray_('cargas');
   var procs  = _fsColecaoArray_('processos');
-  var etapas = _fsColecaoArray_('etapas');
+  var etapas = _fsEtapasCapacidade_(procs, _fsColecaoArray_('etapas'));
 
   var concl = {}, retornado = {}, aplicavel = {}, acc = {};
   etapas.forEach(function(e) {

@@ -1412,6 +1412,34 @@ function _fsParseDate_(v) {
   return isNaN(d.getTime()) ? null : d;
 }
 
+// Normaliza somente a leitura usada pela capacidade/cobrança, com a mesma
+// derivação dos cards. Preserva a fonte e os marcadores de retorno à fila.
+function _fsEtapasCapacidade_(processos, etapas) {
+  var grupos = {};
+  var resultado = (etapas || []).map(function(e) {
+    var copia = Object.assign({}, e);
+    var pid = String(e.processoId || '').trim();
+    (grupos[pid] = grupos[pid] || []).push({
+      raw: copia, nome: e.etapa, status: _normStatus_(e.status), motivo: e.motivoAtraso
+    });
+    return copia;
+  });
+  (processos || []).forEach(function(p) {
+    var grupo = grupos[String(p.id || p._id || '').trim()] || [];
+    _derivarCondicionaisLeitura_({
+      modal: p.modalidade, tipoCD: p.tipoCD,
+      temIRP: p.temIrp === true || _normText_(p.temIrp) === 'sim',
+      procuradoria: _normText_(p.procuradoria) !== 'nao' && p.procuradoria !== false
+    }, grupo);
+    grupo.forEach(function(et) {
+      if (et.status !== _normStatus_(et.raw.status)) {
+        et.raw.status = et.status === 'na' ? 'Não se aplica' : 'Não iniciada';
+      }
+    });
+  });
+  return resultado.sort(function(a, b) { return Number(a.ordem || 0) - Number(b.ordem || 0); });
+}
+
 // Port GS do construir() de appsel-firestore.js — devolve o MESMO shape de
 // _getEtapasParaApp_, mas lendo processos/etapas/cargas do Firestore.
 function _fsGetEtapasParaApp_(opts) {

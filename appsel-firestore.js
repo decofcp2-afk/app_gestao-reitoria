@@ -442,6 +442,34 @@
   }
   function num(v) { if (typeof v === 'number') return v; return parseFloat(String(v || '0').replace(',', '.')) || 0; }
 
+  // A capacidade e a cobrança devem usar as mesmas etapas efetivas dos cards.
+  // Trabalha em cópias: a leitura não regrava status históricos no Firestore.
+  function etapasCapacidade(processosRaw, etapasRaw) {
+    var grupos = {};
+    var etapas = (etapasRaw || []).map(function (e) {
+      var copia = Object.assign({}, e);
+      var pid = String(e.processoId || '').trim();
+      (grupos[pid] = grupos[pid] || []).push({
+        raw: copia, nome: e.etapa, status: normStatus(e.status), motivo: e.motivoAtraso
+      });
+      return copia;
+    });
+    (processosRaw || []).forEach(function (p) {
+      var grupo = grupos[String(p.id || p._id || '').trim()] || [];
+      aplicarCondicionaisLeitura({
+        modal: p.modalidade, tipoCD: p.tipoCD,
+        temIRP: p.temIrp === true || normText(p.temIrp) === 'sim',
+        procuradoria: normText(p.procuradoria) !== 'nao' && p.procuradoria !== false
+      }, grupo);
+      grupo.forEach(function (et) {
+        if (et.status !== normStatus(et.raw.status)) {
+          et.raw.status = et.status === 'na' ? 'Não se aplica' : 'Não iniciada';
+        }
+      });
+    });
+    return etapas.sort(function (a, b) { return Number(a.ordem || 0) - Number(b.ordem || 0); });
+  }
+
   // procConcluido + faseCorrente por processo, a partir das etapas.
   function _capFasesProc(etapasRaw) {
     var acc = {};
@@ -461,12 +489,20 @@
         if (acc[pid].ok > 0 && !acc[pid].pendPosOk) acc[pid].pendPosOk = kind;
       }
     });
-    var concl = {}, fase = {};
+    var concl = {}, fase = {}, aplicavel = {};
     Object.keys(acc).forEach(function (pid) {
       concl[pid] = acc[pid].total > 0 && acc[pid].ok >= acc[pid].total;
       if (!concl[pid]) fase[pid] = acc[pid].ativa || acc[pid].pendPosOk || acc[pid].pend || '';
     });
-    return { concl: concl, fase: fase };
+    (etapasRaw || []).forEach(function(e) {
+      var pid = String(e.processoId || '').trim();
+      if (!pid) return;
+      if (!aplicavel[pid]) aplicavel[pid] = {};
+      if (isEtapaContratual(e.fase, e.etapa) || normStatus(e.status) === 'na') return;
+      var kind = normText(e.fase).indexOf('ext') >= 0 ? 'ext' : 'int';
+      aplicavel[pid][kind] = true;
+    });
+    return { concl: concl, fase: fase, aplicavel: aplicavel };
   }
 
   function _capRecalc(resumo, registros) {
@@ -503,6 +539,7 @@
   }
 
   function construirCapacidade(cargasRaw, processosRaw, etapasRaw, servidoresRaw) {
+    etapasRaw = etapasCapacidade(processosRaw, etapasRaw);
     var fases = _capFasesProc(etapasRaw);
     var retornados = _capRetornados(etapasRaw);
     var procInfo = {};
@@ -535,6 +572,7 @@
       if (fases.concl[pid]) return;
       if (retornados[pid]) return; // retornado à fila: fora da capacidade
       var kind = String(c.fase || '').toLowerCase().indexOf('ext') >= 0 ? 'ext' : 'int';
+      if (fases.aplicavel[pid] && !fases.aplicavel[pid][kind]) return;
       if (fases.fase[pid] === 'ext' && kind === 'int') return;
       var p1 = num(c.p1), p2 = num(c.p2), p3 = num(c.p3);
       var info = procInfo[pid] || {};
@@ -578,6 +616,7 @@
   // que a pontuação costuma ser esquecida.
   // ════════════════════════════════════════════════════════════════════════
   function pontuacoesPendentes(cargasRaw, processosRaw, etapasRaw) {
+    etapasRaw = etapasCapacidade(processosRaw, etapasRaw);
     var fases = _capFasesProc(etapasRaw);
     var retornados = _capRetornados(etapasRaw);
 

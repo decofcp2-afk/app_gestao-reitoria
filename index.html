@@ -602,7 +602,7 @@
        NAO e segredo; a protecao vem das regras do Firestore. Escrita/login seguem no Apps Script. -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-  <script src="appsel-firestore.js"></script>
+  <script src="appsel-firestore.js?v=20261010-1"></script>
   <script src="relatorio-prazos.js"></script>
   <script src="atas-domain.js"></script>
   <script src="atas.js?v=20261009-4"></script>
@@ -1249,12 +1249,16 @@
     // mostrava dados antigos sem aviso (e a Capacidade vinha no shape errado,
     // com `linha` em vez de `docId`, quebrando o "Pontuar"). Em falha, o erro
     // vai ao failure handler — carregarDados() já cai no cache offline.
-    var _temFs = window.AppselFirestore && window.APPSEL_CONFIG && window.APPSEL_CONFIG.firestoreAtivo
-      && window.APPSEL_CONFIG.firebase && window.firebase;
+    var _temFs = !!(window.APPSEL_CONFIG && window.APPSEL_CONFIG.firestoreAtivo);
     if (_temFs && (method === 'getEtapasParaApp' || method === 'getCapacidadeApp')) {
-      var prom = (method === 'getEtapasParaApp')
-        ? window.AppselFirestore.carregar({ isChefe: (typeof isChefeAtual_ === 'function') ? isChefeAtual_() : false })
-        : window.AppselFirestore.carregarCapacidade();
+      var prom = Promise.resolve().then(function() {
+        if (!window.AppselFirestore || !window.APPSEL_CONFIG.firebase || !window.firebase) {
+          throw new Error('Leitura do Firestore indisponível. Recarregue a página para tentar novamente.');
+        }
+        return (method === 'getEtapasParaApp')
+          ? window.AppselFirestore.carregar({ isChefe: (typeof isChefeAtual_ === 'function') ? isChefeAtual_() : false })
+          : window.AppselFirestore.carregarCapacidade();
+      });
       prom.then(success || function() {}).catch(function(err) {
         if (window.console) console.warn('Leitura do Firestore falhou.', method, err);
         (failure || function(e) { console.error(e); })(err);
@@ -1330,6 +1334,7 @@ var SESSAO_ADMIN = false;   // conta admin global
 var AUTH_TOKEN = '';
 var AUTH_EXP   = 0;
 var DATA       = [];
+var DADOS_CARREGADOS = false;
 var FILA       = [];   // processos sem D0 (fila de prioridades)
 var CALENDARIO_FERIADOS = {};
 var CALENDARIO_MUNICIPIO = String((window.APPSEL_CONFIG && window.APPSEL_CONFIG.municipioCalendario) || 'Rio de Janeiro');
@@ -1410,8 +1415,7 @@ function setOfflineMode_(ativo, detalhe) {
 }
 
 function salvarCacheOffline_() {
-  if (!SERVIDOR) return;
-  if ((!DATA || !DATA.length) && (!FILA || !FILA.length)) return;
+  if (!SERVIDOR || !DADOS_CARREGADOS) return;
   var snapshot = {
     ts: new Date().toISOString(),
     servidor: SERVIDOR,
@@ -1446,6 +1450,7 @@ function aplicarCacheOffline_(cache, detalhe) {
   OFFLINE_LAST_SYNC = cache.ts || '';
   DATA = cache.data || [];
   FILA = cache.fila || [];
+  DADOS_CARREGADOS = true;
   NOTIF = cache.notificacoes || { prox: [], venc: [], pont: [] };
   if (!NOTIF.pont) NOTIF.pont = [];
   NOTIF_DIAS_AVISO = cache.diasAviso || NOTIF_DIAS_AVISO || 3;
@@ -2608,7 +2613,7 @@ function logout() {
   SESSAO_ADMIN = false;
   if (typeof limparSolicitacoesNT_ === 'function') limparSolicitacoesNT_();
   SERVIDOR = null;
-  DATA = []; FILA = [];
+  DATA = []; FILA = []; DADOS_CARREGADOS = false;
   F_MODAL = ''; F_SERV = ''; FILTRO_INICIAL_APLICADO = false;
   HIST_CARREGADO = false; CAP_CARREGADO = false; CAP_DATA = null;
   // Reseta tabs e volta para etapas
@@ -2776,10 +2781,6 @@ function _coletarNotificacoesLocais_() {
 }
 
 function sincronizarNotificacoesLocais_(salvar) {
-  if (!DATA || !DATA.length) {
-    atualizarBadgeNotif_();
-    return;
-  }
   var pontAtual = NOTIF.pont || [];
   var atasAtual = NOTIF.atas || [];
   NOTIF = _coletarNotificacoesLocais_();
@@ -3103,6 +3104,7 @@ function carregarDados() {
       if (d && d.calendario) aplicarCalendario_(d.calendario);
       if (d && d.processos) { DATA = d.processos; FILA = d.filaPrevisao || []; }
       else { DATA = d || []; FILA = []; }
+      DADOS_CARREGADOS = true;
       sincronizarNotificacoesLocais_();
       aplicarFiltros();
     })
